@@ -52,7 +52,9 @@ export function AdminDashboard() {
   const fetchSignups = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
     try {
-      const res = await fetch("/api/admin/signups", { cache: "no-store" });
+      const res = await fetch(`/api/admin/signups?t=${Date.now()}`, {
+        cache: "no-store",
+      });
       const json = (await res.json()) as AdminPayload;
       if (res.status === 401 && json.passwordRequired) {
         setNeedsPassword(true);
@@ -70,10 +72,15 @@ export function AdminDashboard() {
 
   useEffect(() => {
     let cancelled = false;
+    let inFlight = false;
 
     const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const res = await fetch("/api/admin/signups", { cache: "no-store" });
+        const res = await fetch(`/api/admin/signups?t=${Date.now()}`, {
+          cache: "no-store",
+        });
         const json = (await res.json()) as AdminPayload;
         if (cancelled) return;
         if (res.status === 401 && json.passwordRequired) {
@@ -86,18 +93,19 @@ export function AdminDashboard() {
       } catch {
         if (!cancelled) setData(null);
       } finally {
+        inFlight = false;
         if (!cancelled) setLoading(false);
       }
     };
 
     void load();
 
-    // Real-time background sync every 4 seconds while the tab is visible.
+    // Real-time background sync every 5 seconds while the tab is visible.
     const interval = window.setInterval(() => {
       if (!document.hidden) {
         void load();
       }
-    }, 4000);
+    }, 5000);
 
     const onVisibility = () => {
       if (!document.hidden) {
@@ -161,15 +169,15 @@ export function AdminDashboard() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (id: string, email: string) => {
     setDeleteBusyId(id);
     try {
       const res = await fetch(
-        `/api/admin/signups?id=${encodeURIComponent(id)}`,
+        `/api/admin/signups?id=${encodeURIComponent(id)}&email=${encodeURIComponent(email)}`,
         { method: "DELETE" }
       );
       if (res.ok) {
-        await fetchSignups();
+        await fetchSignups(false);
       }
     } finally {
       setDeleteBusyId("");
@@ -514,7 +522,7 @@ export function AdminDashboard() {
                           <button
                             type="button"
                             disabled={deleteBusyId === item.id}
-                            onClick={() => void handleDelete(item.id)}
+                            onClick={() => void handleDelete(item.id, item.email)}
                             className="inline-flex min-h-9 items-center rounded-lg border border-[#313131] px-3 py-1.5 text-xs font-semibold text-[#C7C7C7] hover:bg-[#272727] hover:text-[#FFFFFF]"
                           >
                             {deleteBusyId === item.id ? "Removing" : "Remove"}

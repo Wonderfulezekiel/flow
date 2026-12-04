@@ -1,5 +1,17 @@
 import nodemailer from "nodemailer";
+import tls from "node:tls";
 import type { NotificationStatus } from "./signups";
+
+function getSmtpTlsOptions() {
+  const getCa = (tls as unknown as {
+    getCACertificates?: (type: "default" | "system") => string[];
+  }).getCACertificates;
+
+  if (typeof getCa === "function") {
+    return { ca: [...getCa("default"), ...getCa("system")] };
+  }
+  return undefined;
+}
 
 export const DEFAULT_NOTIFY_EMAIL = "workflowafrica100@gmail.com";
 
@@ -88,10 +100,12 @@ export async function sendJoinNotification(params: {
         process.env.GMAIL_USER?.trim() || DEFAULT_NOTIFY_EMAIL;
       const appPassword = process.env.GMAIL_APP_PASSWORD!.trim().replace(/\s+/g, "");
 
+      const smtpTls = getSmtpTlsOptions();
       const transporter = nodemailer.createTransport({
         host: "smtp.gmail.com",
         port: 465,
         secure: true,
+        ...(smtpTls ? { tls: smtpTls } : {}),
         auth: {
           user: gmailUser,
           pass: appPassword,

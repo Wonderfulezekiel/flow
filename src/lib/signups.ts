@@ -1,6 +1,11 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import {
+  checkEmailInGmail,
+  deleteEmailFromGmail,
+  fetchSignupsFromGmail,
+} from "./gmailImap";
 
 export type NotificationStatus = "sent" | "pending_smtp_config" | "failed";
 
@@ -15,7 +20,6 @@ export interface SignupRecord {
 const DATA_DIR = path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "signups.json");
 
-// Fallback in-memory mirror so serverless/read-only hosts keep state within warm instances.
 const globalStore = globalThis as typeof globalThis & {
   __flowSignups?: SignupRecord[];
 };
@@ -40,17 +44,52 @@ async function writeDisk(records: SignupRecord[]): Promise<void> {
     await fs.mkdir(DATA_DIR, { recursive: true });
     await fs.writeFile(DATA_FILE, JSON.stringify(records, null, 2), "utf8");
   } catch {
-    // Ignore write errors on read-only serverless filesystems; memory mirror still holds data.
+    // Read-only filesystems (e.g. serverless) skip local disk writes; Gmail IMAP carries durable state.
   }
 }
 
 export async function listSignups(): Promise<SignupRecord[]> {
-  const fromDisk = await readDisk();
-  const list = fromDisk ?? globalStore.__flowSignups ?? [];
-  globalStore.__flowSignups = list;
-  return [...list].sort(
+  const [fromDisk, fromGmail] = await Promise.all([
+    readDisk(),
+    fetchSignupsFromGmail(),
+  ]);
+
+  const localList = fromDisk ?? globalStore.__flowSignups ?? [];
+  const mergedByEmail = new Map<string, SignupRecord>();
+
+  // Seed with local records first
+  for (const item of localList) {
+    mergedByEmail.set(item.email.toLowerCase(), item);
+  }
+
+  // Merge durable Gmail inbox records so local and live serverless instances share the same truth
+  if (fromGmail) {
+    for (const gmailItem of fromGmail) {
+      const key = gmailItem.email.toLowerCase();
+      const existing = mergedByEmail.get(key);
+      if (!existing || existing.notificationStatus !== "sent") {
+        mergedByEmail.set(key, gmailItem);
+      } else {
+        // Keep earliest recorded timestamp if both exist
+        const earlier =
+          new Date(gmailItem.joinedAt).getTime() <
+          new Date(existing.joinedAt).getTime()
+            ? gmailItem.joinedAt
+            : existing.joinedAt;
+        mergedByEmail.set(key, {
+          ...existing,
+          joinedAt: earlier,
+        });
+      }
+    }
+  }
+
+  const combined = [...mergedByEmail.values()].sort(
     (a, b) => new Date(b.joinedAt).getTime() - new Date(a.joinedAt).getTime()
   );
+
+  globalStore.__flowSignups = combined;
+  return combined;
 }
 
 export async function addOrGetSignup(
@@ -59,10 +98,27 @@ export async function addOrGetSignup(
   const normalized = email.trim().toLowerCase();
   const existingList = (await readDisk()) ?? globalStore.__flowSignups ?? [];
 
-  const existing = existingList.find((item) => item.email === normalized);
-  if (existing) {
+  const localMatch = existingList.find((item) => item.email === normalized);
+  if (localMatch) {
     globalStore.__flowSignups = existingList;
-    return { record: existing, duplicate: true, total: existingList.length };
+    return { record: localMatch, duplicate: true, total: existingList.length };
+  }
+
+  // Check Gmail inbox as durable cross-instance source of truth before creating a duplicate signup
+  const existsInGmail = await checkEmailInGmail(normalized);
+  if (existsInGmail) {
+    const existingRecord: SignupRecord = {
+      id: `gmail-${normalized}`,
+      email: normalized,
+      joinedAt: new Date().toISOString(),
+      notificationStatus: "sent",
+      notificationDetail: "Already registered in Gmail inbox",
+    };
+    return {
+      record: existingRecord,
+      duplicate: true,
+      total: existingList.length + 1,
+    };
   }
 
   const created: SignupRecord = {
@@ -70,7 +126,7 @@ export async function addOrGetSignup(
     email: normalized,
     joinedAt: new Date().toISOString(),
     notificationStatus: "pending_smtp_config",
-    notificationDetail: "Awaiting delivery attempt",
+    notificationDetail: "Processing alert",
   };
 
   const next = [created, ...existingList];
@@ -95,11 +151,37 @@ export async function updateSignupNotification(
   await writeDisk(next);
 }
 
-export async function removeSignupById(id: string): Promise<boolean> {
+export async function removeSignup(params: {
+  id?: string;
+  email?: string;
+}): Promise<boolean> {
   const existingList = (await readDisk()) ?? globalStore.__flowSignups ?? [];
-  const next = existingList.filter((item) => item.id !== id);
-  if (next.length === existingList.length) return false;
-  globalStore.__flowSignups = next;
-  await writeDisk(next);
-  return true;
+  const targetEmail = params.email?.trim().toLowerCase();
+  const targetId = params.id?.trim();
+
+  const matchingLocal = existingList.find(
+    (item) =>
+      (targetId && item.id === targetId) ||
+      (targetEmail && item.email === targetEmail)
+  );
+  const emailToDelete = targetEmail || matchingLocal?.email;
+
+  const next = existingList.filter((item) => {
+    if (targetId && item.id === targetId) return false;
+    if (emailToDelete && item.email === emailToDelete) return false;
+    return true;
+  });
+
+  const localRemoved = next.length !== existingList.length;
+  if (localRemoved) {
+    globalStore.__flowSignups = next;
+    await writeDisk(next);
+  }
+
+  let gmailRemoved = false;
+  if (emailToDelete) {
+    gmailRemoved = await deleteEmailFromGmail(emailToDelete);
+  }
+
+  return localRemoved || gmailRemoved;
 }

@@ -19,14 +19,16 @@ export function JoinForm({
   const generatedId = useId();
   const resolvedInputId = inputId || `join-email-${generatedId}`;
   const errorId = `${resolvedInputId}-error`;
+  const honeypotId = `${resolvedInputId}-website`;
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState("");
   const [hasInteracted, setHasInteracted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "submitting" | "success">("idle");
   const [submittedEmail, setSubmittedEmail] = useState("");
-  const [serverNote, setServerNote] = useState("");
+  const [isDuplicate, setIsDuplicate] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   const validateValue = (raw: string): string => {
@@ -88,19 +90,21 @@ export function JoinForm({
       const response = await fetch("/api/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: email.trim(), website }),
       });
 
       const data = (await response.json()) as {
         ok?: boolean;
         email?: string;
+        duplicate?: boolean;
         message?: string;
         error?: string;
       };
 
       if (!response.ok || !data.ok) {
         const msg =
-          data.error || "Could not complete registration. Please check your email and try again.";
+          data.error ||
+          "Could not complete registration. Please check your email and try again.";
         setStatus("idle");
         setErrorMessage(msg);
         setLiveAnnouncement(msg);
@@ -109,14 +113,14 @@ export function JoinForm({
       }
 
       const confirmedEmail = data.email || email.trim().toLowerCase();
+      const duplicateHit = Boolean(data.duplicate);
       setSubmittedEmail(confirmedEmail);
-      setServerNote(
-        data.message ||
-          "Thank you for joining Flow. We will send further information to your email soon."
-      );
+      setIsDuplicate(duplicateHit);
       setStatus("success");
       setLiveAnnouncement(
-        `Thank you for joining Flow with ${confirmedEmail}. Further information will be sent to your email.`
+        duplicateHit
+          ? `${confirmedEmail} is already registered on Flow Community.`
+          : `Thank you for joining Flow with ${confirmedEmail}. Further information will be sent to your email.`
       );
       onJoinSuccess?.(confirmedEmail);
     } catch {
@@ -126,19 +130,6 @@ export function JoinForm({
       setLiveAnnouncement(msg);
       inputRef.current?.focus();
     }
-  };
-
-  const handleReset = () => {
-    setEmail("");
-    setSubmittedEmail("");
-    setServerNote("");
-    setErrorMessage("");
-    setHasInteracted(false);
-    setStatus("idle");
-    setLiveAnnouncement("");
-    window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
   };
 
   const isDark = variant === "dark";
@@ -168,35 +159,42 @@ export function JoinForm({
           </div>
           <div className="flex-1">
             <p className="text-base font-semibold">
-              Thank you for joining Flow
+              {isDuplicate
+                ? "You have already registered"
+                : "Thank you for joining Flow"}
             </p>
             <p
               className={`mt-1 text-base leading-6 ${
                 isDark ? "text-[#C7C7C7]" : "text-[#4A4A4A]"
               }`}
             >
-              We received{" "}
-              <span className={`font-semibold underline underline-offset-4 ${isDark ? "text-[#FFFFFF]" : "text-[#000000]"}`}>
-                {submittedEmail}
-              </span>{" "}
-              and will send further information to you soon.
+              {isDuplicate ? (
+                <>
+                  The email{" "}
+                  <span
+                    className={`font-semibold underline underline-offset-4 ${
+                      isDark ? "text-[#FFFFFF]" : "text-[#000000]"
+                    }`}
+                  >
+                    {submittedEmail}
+                  </span>{" "}
+                  is already on our list. We will send further information to
+                  your inbox soon.
+                </>
+              ) : (
+                <>
+                  We received{" "}
+                  <span
+                    className={`font-semibold underline underline-offset-4 ${
+                      isDark ? "text-[#FFFFFF]" : "text-[#000000]"
+                    }`}
+                  >
+                    {submittedEmail}
+                  </span>{" "}
+                  and will send further information to you soon.
+                </>
+              )}
             </p>
-            {serverNote && serverNote.includes("already registered") && (
-              <p className={`mt-1 text-sm ${isDark ? "text-[#C7C7C7]" : "text-[#4A4A4A]"}`}>
-                This email was already registered on our list.
-              </p>
-            )}
-            <button
-              type="button"
-              onClick={handleReset}
-              className={`mt-4 inline-flex min-h-10 items-center rounded-lg border px-3 py-2 text-sm font-semibold transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] ${
-                isDark
-                  ? "border-[#313131] bg-[#1F1F1F] text-[#FFFFFF] hover-surface-dark"
-                  : "border-[#D4D4D4] bg-[#FFFFFF] text-[#000000] hover-surface-light"
-              }`}
-            >
-              Add another email
-            </button>
           </div>
         </div>
       </div>
@@ -210,6 +208,20 @@ export function JoinForm({
       className="w-full max-w-[540px]"
       aria-label="Join Flow Community"
     >
+      {/* Hidden honeypot input for basic automated bot protection */}
+      <div className="visually-hidden" aria-hidden="true">
+        <label htmlFor={honeypotId}>Website</label>
+        <input
+          id={honeypotId}
+          name="website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={website}
+          onChange={(e) => setWebsite(e.target.value)}
+        />
+      </div>
+
       <div className="flex flex-col gap-2">
         <label
           htmlFor={resolvedInputId}
