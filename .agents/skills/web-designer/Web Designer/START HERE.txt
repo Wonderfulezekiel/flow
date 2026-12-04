@@ -1,0 +1,22 @@
+WEB DESIGNER: START HERE
+
+Websites and web apps that don't look like AI made them.
+
+You need:
+  - Claude Code (https://claude.com/claude-code). It comes with a paid Claude plan.
+  - Node.js 18 or newer (https://nodejs.org). If you don't have it, Claude will tell you.
+  - A Mac, Windows or Linux computer. Chrome or Edge helps; if you have neither, the installer fetches its own.
+
+Install (about a minute, one time):
+  1. Unzip this folder.
+  2. Open a terminal in this folder and type:  claude
+  3. Type:  hi
+     Claude installs Web Designer and checks it works.
+
+  (Or install it yourself: node install.mjs)
+
+Design or redesign a site, anytime, in any Claude Code session:
+  Type  /web-designer  (or just ask: "design my landing page ...", "redesign example.com")
+  Say what it's for. Your pages appear as images you can open, and the code lands in your project.
+
+More detail: README.md
