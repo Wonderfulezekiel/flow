@@ -18,7 +18,6 @@ export function JoinForm({
 }: JoinFormProps) {
   const generatedId = useId();
   const resolvedInputId = inputId || `join-email-${generatedId}`;
-  const hintId = `${resolvedInputId}-hint`;
   const errorId = `${resolvedInputId}-error`;
 
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -204,24 +203,14 @@ export function JoinForm({
       aria-label="Join Flow Community"
     >
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <label
-            htmlFor={resolvedInputId}
-            className={`text-sm font-semibold ${
-              isDark ? "text-[#FFFFFF]" : "text-[#000000]"
-            }`}
-          >
-            Email address
-          </label>
-          <span
-            id={hintId}
-            className={`text-xs ${
-              isDark ? "text-[#C7C7C7]" : "text-[#4A4A4A]"
-            }`}
-          >
-            Format: you@example.com
-          </span>
-        </div>
+        <label
+          htmlFor={resolvedInputId}
+          className={`text-sm font-semibold ${
+            isDark ? "text-[#FFFFFF]" : "text-[#000000]"
+          }`}
+        >
+          Email address
+        </label>
 
         <div
           data-hc-border
@@ -248,7 +237,7 @@ export function JoinForm({
             onChange={handleChange}
             onBlur={handleBlur}
             aria-invalid={showError ? "true" : "false"}
-            aria-describedby={showError ? `${hintId} ${errorId}` : hintId}
+            aria-describedby={showError ? errorId : undefined}
             className={`flow-email-input min-h-12 flex-1 rounded-lg border px-4 py-3 text-base font-normal transition-[border-color,background-color] duration-150 ${
               isDark
                 ? "border-[#272727] bg-[#000000] text-[#FFFFFF] placeholder:text-[#8E8E8E]"

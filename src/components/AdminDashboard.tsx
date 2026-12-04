@@ -70,7 +70,8 @@ export function AdminDashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+
+    const load = async () => {
       try {
         const res = await fetch("/api/admin/signups", { cache: "no-store" });
         const json = (await res.json()) as AdminPayload;
@@ -87,9 +88,28 @@ export function AdminDashboard() {
       } finally {
         if (!cancelled) setLoading(false);
       }
-    })();
+    };
+
+    void load();
+
+    // Real-time background sync every 4 seconds while the tab is visible.
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        void load();
+      }
+    }, 4000);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     return () => {
       cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 

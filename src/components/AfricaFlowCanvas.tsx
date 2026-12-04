@@ -440,15 +440,10 @@ export function AfricaFlowCanvas({ pulseKey = 0 }: AfricaFlowCanvasProps) {
         </svg>
         <canvas
           ref={canvasRef}
-          aria-label="Interactive monochrome dot matrix map of Africa highlighting builder hubs across the continent"
+          aria-label="Interactive monochrome dot matrix map of Africa"
           role="img"
           className="relative z-10 block h-full w-full"
         />
-      </div>
-
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4 bg-[#181818] px-4 py-3 text-xs font-medium text-[#C7C7C7]">
-        <span>Continental builder matrix</span>
-        <span className="tabular-nums text-[#FFFFFF]">Lagos · Nairobi · Accra · Kigali · Cape Town</span>
       </div>
     </div>
   );
