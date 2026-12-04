@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     email: record.email,
     duplicate,
     message: duplicate
-      ? "This email is already recorded on the Flow onboarding list."
-      : "Your email is recorded for Flow Community onboarding.",
+      ? "Thank you for joining Flow. Your email is already registered and we will send further information soon."
+      : "Thank you for joining Flow. We will send further information to your email soon.",
   });
 }

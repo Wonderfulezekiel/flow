@@ -111,10 +111,13 @@ export function JoinForm({
       const confirmedEmail = data.email || email.trim().toLowerCase();
       setSubmittedEmail(confirmedEmail);
       setServerNote(
-        data.message || "Your email is recorded for Flow Community onboarding."
+        data.message ||
+          "Thank you for joining Flow. We will send further information to your email soon."
       );
       setStatus("success");
-      setLiveAnnouncement(`Joined Flow Community with ${confirmedEmail}.`);
+      setLiveAnnouncement(
+        `Thank you for joining Flow with ${confirmedEmail}. Further information will be sent to your email.`
+      );
       onJoinSuccess?.(confirmedEmail);
     } catch {
       const msg = "Connection failed. Please check your network and try again.";
@@ -165,19 +168,24 @@ export function JoinForm({
           </div>
           <div className="flex-1">
             <p className="text-base font-semibold">
-              You are in the queue for Flow
+              Thank you for joining Flow
             </p>
             <p
-              className={`mt-1 text-sm ${
+              className={`mt-1 text-base leading-6 ${
                 isDark ? "text-[#C7C7C7]" : "text-[#4A4A4A]"
               }`}
             >
-              {serverNote} Onboarding invitations go out to{" "}
-              <span className="font-semibold underline underline-offset-4">
+              We received{" "}
+              <span className={`font-semibold underline underline-offset-4 ${isDark ? "text-[#FFFFFF]" : "text-[#000000]"}`}>
                 {submittedEmail}
-              </span>
-              .
+              </span>{" "}
+              and will send further information to you soon.
             </p>
+            {serverNote && serverNote.includes("already registered") && (
+              <p className={`mt-1 text-sm ${isDark ? "text-[#C7C7C7]" : "text-[#4A4A4A]"}`}>
+                This email was already registered on our list.
+              </p>
+            )}
             <button
               type="button"
               onClick={handleReset}
