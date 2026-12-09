@@ -260,7 +260,7 @@ export function RegisterClient() {
                           >
                             {plan.name}
                           </span>
-                          <span className="mt-1 flex w-full items-baseline justify-between gap-2">
+                          <span className="mt-1 flex w-full flex-col items-start gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
                             <span className="font-display text-lg font-bold tabular-nums">
                               {formatNaira(plan.price_ngn)}
                             </span>

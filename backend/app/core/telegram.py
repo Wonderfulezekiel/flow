@@ -179,10 +179,12 @@ class TelegramClient:
             {"chat_id": chat_id, "user_id": user_id},
             raise_on_error=False,
         )
-        if ban_res.get("ok"):
-            await self.call(
-                "unbanChatMember",
-                {"chat_id": chat_id, "user_id": user_id, "only_if_banned": True},
-                raise_on_error=False,
-            )
-        return ban_res
+        if not ban_res.get("ok"):
+            return ban_res
+        # Treat unban failure as incomplete removal: the next sweep must retry so
+        # a renewed member is never left permanently banned from the community.
+        return await self.call(
+            "unbanChatMember",
+            {"chat_id": chat_id, "user_id": user_id, "only_if_banned": True},
+            raise_on_error=False,
+        )

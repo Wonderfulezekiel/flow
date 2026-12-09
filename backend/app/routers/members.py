@@ -56,6 +56,30 @@ async def get_member_me(
 
     profile = profiles[0] if isinstance(profiles, list) and profiles else None
     membership = memberships[0] if isinstance(memberships, list) and memberships else None
+    server_now = datetime.now(timezone.utc)
+    expires_at = membership.get("expires_at") if membership else None
+    expiry = None
+    if expires_at:
+        try:
+            expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            expiry = expiry.replace(tzinfo=timezone.utc) if expiry.tzinfo is None else expiry.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            expiry = None
+    is_expired = bool(membership and (
+        membership.get("status") == "expired" or
+        (membership.get("status") == "active" and expiry is not None and expiry <= server_now)
+    ))
+    if membership and membership.get("status") == "active" and is_expired:
+        membership = {**membership, "status": "expired"}
+    warning_hours = settings.telegram_expiry_warning_hours
+    renewal = {
+        "warning_hours": warning_hours,
+        "expires_soon": bool(membership and membership.get("status") == "active" and expiry is not None
+                             and 0 < (expiry - server_now).total_seconds() <= warning_hours * 3600),
+        "is_expired": is_expired,
+        "expires_at": expires_at,
+        "server_now": server_now.isoformat(),
+    }
     current_plan = next((p for p in plans if membership and p.get("slug") == membership.get("plan_slug")), None)
 
     telegram_activation: dict[str, Any] | None = None
@@ -79,6 +103,7 @@ async def get_member_me(
         "plan": current_plan,
         "plans": plans,
         "telegram_activation": telegram_activation,
+        "renewal": renewal,
     }
 
 

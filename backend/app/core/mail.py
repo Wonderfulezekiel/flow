@@ -14,11 +14,11 @@ def send_gmail_notification(
     subject: str,
     body: str,
     to_email: str | None = None,
-) -> None:
-    """Send plain-text operational and membership emails via Gmail SMTP SSL."""
+) -> bool:
+    """Return whether Gmail SMTP accepted the notification."""
     if not settings.gmail_user or not settings.gmail_app_password:
         logger.info("Gmail notification skipped: GMAIL_USER or GMAIL_APP_PASSWORD not set.")
-        return
+        return False
 
     recipient = to_email or settings.flow_notify_email or settings.gmail_user
     message = EmailMessage()
@@ -31,6 +31,7 @@ def send_gmail_notification(
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12, context=context) as smtp:
             smtp.login(settings.gmail_user, settings.gmail_app_password)
-            smtp.send_message(message)
+            return not smtp.send_message(message)
     except Exception as exc:
         logger.warning("Failed to send Gmail notification: %s", exc)
+        return False

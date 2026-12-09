@@ -74,6 +74,7 @@ class PlanChangeRequest(BaseModel):
 
 class FlutterwaveInitRequest(BaseModel):
     plan_slug: PlanSlug | None = None
+    payment_method: Literal["banktransfer", "card"] = "banktransfer"
 
 
 class FlutterwaveVerifyRequest(BaseModel):

@@ -23,6 +23,7 @@ import {
   updateMemberProfile,
   verifyFlutterwavePayment,
   type MemberMeResponse,
+  type PaymentMethod,
 } from "@/lib/flowApi";
 import {
   DEFAULT_PLANS,
@@ -57,6 +58,8 @@ export function MemberDashboard() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [data, setData] = useState<MemberMeResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [clockNow, setClockNow] = useState(() => Date.now());
+  const [renewalReceivedAt, setRenewalReceivedAt] = useState(() => Date.now());
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -77,10 +80,30 @@ export function MemberDashboard() {
   const callbackHandledRef = useRef(false);
   const planQueryHandledRef = useRef(false);
 
+  const renewal = data?.renewal;
+  const expiresAt = renewal?.expires_at ?? data?.membership?.expires_at;
+  const expiryTime = expiresAt ? Date.parse(expiresAt) : NaN;
+  const serverTime = renewal?.server_now ? Date.parse(renewal.server_now) : NaN;
+  const effectiveNow = Number.isFinite(serverTime)
+    ? serverTime + Math.max(0, clockNow - renewalReceivedAt)
+    : clockNow;
+  const effectiveExpired = data?.membership?.status === "expired" || (
+    data?.membership?.status === "active" && (
+      renewal?.is_expired === true || (Number.isFinite(expiryTime) && expiryTime <= effectiveNow)
+    )
+  );
+  const expiresSoon = !effectiveExpired && data?.membership?.status === "active" && (
+    renewal?.expires_soon === true || (
+      Number.isFinite(expiryTime) && expiryTime - effectiveNow <= (renewal?.warning_hours ?? 48) * 3_600_000
+    )
+  );
+
   const flwMode = (process.env.NEXT_PUBLIC_FLW_MODE || "test").toLowerCase();
 
   const applyDashboardPayload = (payload: MemberMeResponse) => {
     setData(payload);
+    setRenewalReceivedAt(Date.now());
+    setClockNow(Date.now());
     setFullName(payload.profile?.full_name ?? "");
     setWhatsappPhone(payload.profile?.whatsapp_phone ?? "");
     if (payload.membership?.plan_slug) {
@@ -116,6 +139,8 @@ export function MemberDashboard() {
         const res = await fetchMemberMe(token);
         if (!active) return null;
         setData(res);
+        setRenewalReceivedAt(Date.now());
+        setClockNow(Date.now());
         setFullName(res.profile?.full_name ?? "");
         setWhatsappPhone(res.profile?.whatsapp_phone ?? "");
         if (res.membership?.plan_slug) {
@@ -240,16 +265,71 @@ export function MemberDashboard() {
     };
   }, [callbackStatus, callbackTxId, callbackTxRef, queryPlan, router]);
 
+  // Refresh membership/renewal metadata without overwriting unsaved profile fields.
+  useEffect(() => {
+    if (!accessToken || loading || actionBusy || verifyingPayment) return;
+    let cancelled = false;
+    let inFlight = false;
+    let lastAttempt = 0;
+    let controller: AbortController | null = null;
+    let requestTimeout: number | undefined;
+
+    const refresh = async () => {
+      const now = Date.now();
+      setClockNow(now);
+      if (document.hidden || inFlight || now - lastAttempt < 15_000) return;
+      lastAttempt = now;
+      inFlight = true;
+      const requestController = new AbortController();
+      controller = requestController;
+      requestTimeout = window.setTimeout(() => requestController.abort(), 20_000);
+      try {
+        const payload = await fetchMemberMe(accessToken, requestController.signal);
+        if (!cancelled) {
+          setData(payload);
+          setRenewalReceivedAt(Date.now());
+          setClockNow(Date.now());
+        }
+      } catch {
+        // Retain the last good payload during transient background failures.
+      } finally {
+        window.clearTimeout(requestTimeout);
+        controller = null;
+        inFlight = false;
+      }
+    };
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    const interval = window.setInterval(onVisible, 30_000);
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      window.clearTimeout(requestTimeout);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [accessToken, loading, actionBusy, verifyingPayment]);
+
   // Auto-sync Telegram activation/invite status when returning to tab or while awaiting community join
   useEffect(() => {
     const status = data?.membership?.status;
     const inviteStatus = data?.telegram_activation?.invite_status;
-    if (!accessToken || status !== "active" || inviteStatus === "approved") {
+    if (!accessToken || status !== "active" || effectiveExpired || inviteStatus === "approved") {
       return;
     }
 
     let cancelled = false;
+    let inFlight = false;
+    let lastAttempt = 0;
     const syncActivation = async () => {
+      const now = Date.now();
+      if (cancelled || inFlight || document.hidden || now - lastAttempt < 6000) return;
+      lastAttempt = now;
+      inFlight = true;
       try {
         const res = await fetchTelegramActivation(accessToken);
         if (!cancelled) {
@@ -257,6 +337,8 @@ export function MemberDashboard() {
         }
       } catch {
         // Ignore transient background refresh errors
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -279,7 +361,7 @@ export function MemberDashboard() {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(interval);
     };
-  }, [accessToken, data?.membership?.status, data?.telegram_activation?.invite_status]);
+  }, [accessToken, data?.membership?.status, data?.telegram_activation?.invite_status, effectiveExpired]);
 
   const handleSignOut = async () => {
     const supabase = getSupabaseBrowserClient();
@@ -342,13 +424,13 @@ export function MemberDashboard() {
     }
   };
 
-  const handleFlutterwavePay = async () => {
+  const handleFlutterwavePay = async (paymentMethod: PaymentMethod = "banktransfer") => {
     if (!accessToken || !data?.membership) return;
     setActionError(null);
     setActionNotice(null);
     setActionBusy(true);
     try {
-      const res = await initializeFlutterwavePayment(accessToken, data.membership.plan_slug);
+      const res = await initializeFlutterwavePayment(accessToken, data.membership.plan_slug, paymentMethod);
       window.location.assign(res.checkout_url);
     } catch (err) {
       setActionError(
@@ -629,8 +711,26 @@ export function MemberDashboard() {
                 </h1>
               </div>
 
+              {expiresSoon ? (
+                <section role="alert" data-hc-border className="rounded-2xl border-2 border-[#FFFFFF] bg-[#181818] p-5">
+                  <div className="flex items-start gap-3">
+                    <WarningCircleIcon className="mt-0.5 h-6 w-6 shrink-0" />
+                    <div>
+                      <h2 className="font-display text-xl font-bold">Your membership expires soon</h2>
+                      <p className="mt-2 text-sm leading-6 text-[#C7C7C7]">
+                        Your access ends on {formatShortDate(expiresAt)}. Renew now to keep your Telegram community access uninterrupted.
+                      </p>
+                    </div>
+                  </div>
+                  <button type="button" disabled={actionBusy} onClick={() => void handleFlutterwavePay("banktransfer")} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-4 py-3 font-semibold text-[#000000] disabled:opacity-60">
+                    {actionBusy ? "Opening payment..." : "Renew now via Bank Transfer"}
+                    <ArrowRightIcon className="h-4 w-4" />
+                  </button>
+                </section>
+              ) : null}
+
               {/* ACTIVE MEMBER + TELEGRAM ACTIVATION SHEET */}
-              {membership.status === "active" ? (
+              {membership.status === "active" && !effectiveExpired ? (
                 <article
                   data-hc-border
                   aria-live="polite"
@@ -689,7 +789,7 @@ export function MemberDashboard() {
                         Valid until
                       </dt>
                       <dd className="mt-1 font-semibold tabular-nums text-[#000000]">
-                        {formatShortDate(membership.expires_at)}
+                        {formatShortDate(expiresAt)}
                       </dd>
                     </div>
                   </dl>
@@ -756,6 +856,18 @@ export function MemberDashboard() {
                       </button>
                     </div>
                   </div>
+
+                  <div className="mt-6 border-t border-[#D4D4D4] pt-5">
+                    <h3 className="text-sm font-bold">Renew your membership</h3>
+                    <p className="mt-1 text-sm leading-6 text-[#4A4A4A]">Pay ahead to extend your access without interruption.</p>
+                    <button type="button" disabled={actionBusy} onClick={() => void handleFlutterwavePay("banktransfer")} className="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#000000] px-4 py-3 font-semibold text-[#FFFFFF] disabled:opacity-60">
+                      {actionBusy ? "Opening payment..." : "Renew via Bank Transfer"}
+                      <ArrowRightIcon className="h-4 w-4" />
+                    </button>
+                    <button type="button" disabled={actionBusy} onClick={() => void handleFlutterwavePay("card")} className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#D4D4D4] px-4 py-2 text-sm font-semibold disabled:opacity-60">
+                      Renew with Card instead
+                    </button>
+                  </div>
                 </article>
               ) : null}
 
@@ -817,11 +929,14 @@ export function MemberDashboard() {
                     <button
                       type="button"
                       disabled={actionBusy}
-                      onClick={() => void handleFlutterwavePay()}
+                      onClick={() => void handleFlutterwavePay("banktransfer")}
                       className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#000000] px-5 py-2.5 text-sm font-semibold text-[#FFFFFF] hover:bg-[#1F1F1F] disabled:opacity-60"
                     >
-                      <span>Pay online with Flutterwave for instant access</span>
+                      <span>Pay via Bank Transfer for instant access</span>
                       <ArrowRightIcon className="h-4 w-4" />
+                    </button>
+                    <button type="button" disabled={actionBusy} onClick={() => void handleFlutterwavePay("card")} className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#D4D4D4] px-4 py-2 text-sm font-semibold disabled:opacity-60">
+                      Pay with Card instead
                     </button>
                   </div>
                 </article>
@@ -829,7 +944,7 @@ export function MemberDashboard() {
 
               {/* PENDING PAYMENT / EXPIRED SHEET */}
               {membership.status === "pending_payment" ||
-              membership.status === "expired" ||
+              effectiveExpired ||
               membership.status === "cancelled" ? (
                 <article
                   data-hc-border
@@ -839,7 +954,7 @@ export function MemberDashboard() {
                     <span className="inline-flex items-center gap-2 rounded-full border border-[#313131] bg-[#000000] px-3 py-1 text-xs font-bold uppercase tracking-[0.06em] text-[#FFFFFF]">
                       <ClockIcon className="h-3.5 w-3.5" />
                       <span>
-                        {membership.status === "expired" ? "Subscription expired" : "Payment required"}
+                        {effectiveExpired ? "Subscription expired" : "Payment required"}
                       </span>
                     </span>
                     <span className="text-xs font-semibold text-[#C7C7C7]">
@@ -849,7 +964,7 @@ export function MemberDashboard() {
 
                   <div className="mt-5">
                     <h2 className="font-display text-2xl font-bold text-[#FFFFFF]">
-                      {membership.status === "expired"
+                      {effectiveExpired
                         ? "Renew your membership to rejoin"
                         : "Make your payment to get access"}
                     </h2>
@@ -907,7 +1022,7 @@ export function MemberDashboard() {
                     <button
                       type="button"
                       disabled={actionBusy}
-                      onClick={() => void handleFlutterwavePay()}
+                      onClick={() => void handleFlutterwavePay("banktransfer")}
                       className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFFFFF] px-6 py-3 text-base font-semibold text-[#000000] transition-[background-color,transform] duration-200 hover:bg-[#E5E5E5] active:scale-[0.98] disabled:opacity-60"
                     >
                       <span>
@@ -916,6 +1031,15 @@ export function MemberDashboard() {
                           : `Pay ${formatNaira(membership.amount_ngn || activePlan.price_ngn)} via Bank Transfer`}
                       </span>
                       {actionBusy ? null : <ArrowRightIcon className="h-4 w-4" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleFlutterwavePay("card")}
+                      className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#313131] px-4 py-2 text-sm font-semibold text-[#FFFFFF] disabled:opacity-60"
+                    >
+                      Pay with Card instead
                     </button>
 
                     <div className="mt-4">

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException, status
@@ -47,13 +47,14 @@ class FlutterwaveClient:
         plan_name: str,
         duration_label: str,
         user_id: str,
+        payment_method: Literal["banktransfer", "card"] = "banktransfer",
     ) -> str:
         payload: dict[str, Any] = {
             "tx_ref": tx_ref,
             "amount": str(amount_ngn),
             "currency": "NGN",
             "redirect_url": redirect_url,
-            "payment_options": self.settings.flw_payment_options or "banktransfer,card,ussd",
+            "payment_options": payment_method,
             "customer": {
                 "email": customer_email,
                 "phonenumber": customer_phone,
@@ -71,9 +72,8 @@ class FlutterwaveClient:
             },
         }
 
-        flw_plan_id = self.settings.flw_plan_id(plan_slug)
-        if flw_plan_id:
-            payload["payment_plan"] = flw_plan_id
+        # Memberships are fixed-duration and manually renewed. A payment_plan
+        # would enable recurring billing and can override the selected method.
 
         response = await self.http.post("/payments", headers=self._auth_headers(), json=payload)
         try:
