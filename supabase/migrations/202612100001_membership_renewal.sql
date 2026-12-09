@@ -210,4 +210,7 @@ GRANT EXECUTE ON FUNCTION public.server_mark_expiry_result(text,bigint,text,time
 REVOKE ALL ON FUNCTION public.server_collect_expiry_actions(text,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.server_collect_expiry_actions(text,integer) TO anon, authenticated;
 
+-- Refresh PostgREST so checkout can resolve the new payment RPC immediately.
+NOTIFY pgrst, 'reload schema';
+
 COMMIT;
