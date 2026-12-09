@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: flow-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: ENVIRONMENT
+        value: production
+      - key: FRONTEND_BASE_URL
+        value: https://flow-snowy-five.vercel.app
+      - key: ALLOWED_ORIGINS
+        value: https://flow-snowy-five.vercel.app
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: FLOW_DB_RPC_SECRET
+        sync: false
+      - key: ADMIN_ACCESS_TOKEN
+        sync: false
+      - key: FLW_MODE
+        value: test
+      - key: FLW_TEST_SECRET_KEY
+        sync: false
+      - key: FLW_TEST_WEBHOOK_HASH
+        sync: false
+      - key: TELEGRAM_MODE
+        value: webhook
+      - key: TELEGRAM_BOT_USERNAME
+        value: flowcommunitybot
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true

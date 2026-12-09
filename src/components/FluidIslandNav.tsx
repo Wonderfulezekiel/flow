@@ -3,19 +3,40 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { FlowWordmark } from "./FlowWordmark";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const NAV_ITEMS = [
   { id: "why-flow", label: "Why Flow", href: "#why-flow" },
   { id: "capabilities", label: "Capabilities", href: "#capabilities" },
-  { id: "how-it-works", label: "How it works", href: "#how-it-works" },
+  { id: "plans", label: "Plans", href: "#plans" },
   { id: "faq", label: "FAQ", href: "#faq" },
 ];
 
 export function FluidIslandNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeId, setActiveId] = useState<string>("why-flow");
+  const [isSignedIn, setIsSignedIn] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const supabase = getSupabaseBrowserClient();
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) {
+        setIsSignedIn(Boolean(data.session));
+      }
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setIsSignedIn(Boolean(session));
+      }
+    });
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const sections = NAV_ITEMS.map((item) => document.getElementById(item.id)).filter(
@@ -96,6 +117,13 @@ export function FluidIslandNav() {
                 );
               })}
             </ul>
+
+            <Link
+              href={isSignedIn ? "/dashboard" : "/login"}
+              className="hidden md:inline-flex min-h-9 items-center rounded-full border border-[#313131] bg-[#000000] px-3.5 py-1.5 text-sm font-semibold text-[#FFFFFF] transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover-surface-dark active:scale-[0.97]"
+            >
+              {isSignedIn ? "Dashboard" : "Sign in"}
+            </Link>
 
             <button
               ref={triggerRef}
@@ -192,10 +220,38 @@ export function FluidIslandNav() {
         </nav>
 
         <div
-          className={`rounded-2xl border border-[#313131] bg-[#181818] p-4 transition-[transform,opacity] duration-700 delay-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          className={`flex flex-col gap-3 rounded-2xl border border-[#313131] bg-[#181818] p-4 transition-[transform,opacity] duration-700 delay-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
             menuOpen ? "translate-y-0 opacity-100" : "translate-y-12 opacity-0"
           }`}
         >
+          <div className="flex flex-wrap items-center gap-3">
+            {isSignedIn ? (
+              <Link
+                href="/dashboard"
+                onClick={() => setMenuOpen(false)}
+                className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#FFFFFF] px-4 py-2.5 text-sm font-semibold text-[#000000]"
+              >
+                Open member dashboard
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/register"
+                  onClick={() => setMenuOpen(false)}
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#FFFFFF] px-4 py-2.5 text-sm font-semibold text-[#000000]"
+                >
+                  Register in the community
+                </Link>
+                <Link
+                  href="/login"
+                  onClick={() => setMenuOpen(false)}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[#313131] bg-[#000000] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF]"
+                >
+                  Sign in
+                </Link>
+              </>
+            )}
+          </div>
           <p className="text-sm font-medium text-[#C7C7C7]">
             Where Africa&apos;s next generation of builders is made.
           </p>

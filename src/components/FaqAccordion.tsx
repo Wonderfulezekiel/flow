@@ -30,15 +30,15 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     id: "after-join",
-    question: "What happens after I submit my email and click Join?",
+    question: "What happens after I register?",
     answer:
-      "Your email enters our active onboarding queue so you receive direct details when the next builder cycle opens.",
+      "You land directly in your member dashboard with your selected plan and WhatsApp details ready. Once you complete payment and confirm it, our team reaches out to onboard you into Flow.",
   },
   {
     id: "cost",
-    question: "Is joining through this page free?",
+    question: "How much does Flow membership cost?",
     answer:
-      "Yes. Requesting membership with your email is free, with zero spam.",
+      "Membership is paid. Choose Monthly (₦2,000 for 1 month), Quarterly (₦5,000 for 3 months), Half-Yearly (₦10,000 for 6 months), or Annually (₦20,000 for 12 months).",
   },
   {
     id: "expectations",
@@ -61,7 +61,11 @@ export function FaqAccordion() {
           <div
             key={item.id}
             data-hc-border
-            className="rounded-xl border border-[#D4D4D4] bg-[#FFFFFF]"
+            className={`rounded-xl border transition-colors duration-150 ${
+              isOpen
+                ? "border-[#FFFFFF] bg-[#181818]"
+                : "border-[#313131] bg-[#181818]"
+            }`}
           >
             <h3>
               <button
@@ -70,10 +74,10 @@ export function FaqAccordion() {
                 aria-expanded={isOpen}
                 aria-controls={panelId}
                 onClick={() => setOpenId(isOpen ? "" : item.id)}
-                className="flex min-h-12 w-full items-center justify-between gap-4 rounded-xl px-4 sm:px-5 py-4 text-left text-base font-semibold text-[#000000] transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover-surface-light"
+                className="flex min-h-12 w-full items-center justify-between gap-4 rounded-xl px-4 sm:px-5 py-4 text-left text-base font-semibold text-[#FFFFFF] transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover-surface-dark"
               >
                 <span>{item.question}</span>
-                <span aria-hidden="true" className="shrink-0 text-[#000000]">
+                <span aria-hidden="true" className="shrink-0 text-[#FFFFFF]">
                   {isOpen ? (
                     <MinusIcon className="h-5 w-5" />
                   ) : (
@@ -88,7 +92,7 @@ export function FaqAccordion() {
               role="region"
               aria-labelledby={btnId}
               hidden={!isOpen}
-              className="px-4 sm:px-5 pb-4 pt-1 text-base leading-6 text-[#4A4A4A] text-pretty-measure"
+              className="px-4 sm:px-5 pb-4 pt-1 text-base leading-6 text-[#C7C7C7] text-pretty-measure"
             >
               {item.answer}
             </div>

@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+"use client";
+
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AfricaFlowCanvas } from "./AfricaFlowCanvas";
 import { CapabilitiesShowcase } from "./CapabilitiesShowcase";
@@ -8,24 +10,25 @@ import { FaqAccordion } from "./FaqAccordion";
 import { FlowWordmark } from "./FlowWordmark";
 import { FluidIslandNav } from "./FluidIslandNav";
 import { ArrowRightIcon, CheckIcon } from "./Icons";
-import { JoinForm } from "./JoinForm";
 import { TaglineReveal } from "./TaglineReveal";
+import { DEFAULT_PLANS, formatNaira } from "@/lib/plans";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const HOW_IT_WORKS_STEPS = [
   {
     step: "01",
-    title: "Enter your email",
-    body: "Submit your email in the hero form above to register for upcoming cohort onboarding.",
+    title: "Register your account",
+    body: "Create your account with your full name, email address, and active WhatsApp number.",
   },
   {
     step: "02",
-    title: "Build with sharp peers",
-    body: "Work through focused sprint cycles, candid critiques, and product reviews.",
+    title: "Choose a membership plan",
+    body: "Pick Monthly, Quarterly, Half-Yearly, or Annually and submit your payment notice from your dashboard.",
   },
   {
     step: "03",
-    title: "Launch real ventures",
-    body: "Turn raw concepts into shipped products, capable teams, and lasting companies.",
+    title: "Join the builder cohort",
+    body: "Membership becomes active when payment is confirmed, and our team reaches out to onboard you.",
   },
 ];
 
@@ -46,25 +49,35 @@ const WHO_IT_IS_FOR = [
 ];
 
 export function LandingShell() {
-  const [pulseKey, setPulseKey] = useState(0);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
 
-  const handleBackToSignup = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    const input = document.getElementById("hero-email");
-    if (input) {
-      e.preventDefault();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      window.setTimeout(() => {
-        input.focus({ preventScroll: true });
-      }, 300);
-    }
-  };
+  useEffect(() => {
+    let mounted = true;
+    const supabase = getSupabaseBrowserClient();
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) {
+        setSignedInEmail(data.session?.user?.email ?? null);
+      }
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setSignedInEmail(session?.user?.email ?? null);
+      }
+    });
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const isSignedIn = Boolean(signedInEmail);
 
   return (
     <div className="min-h-dvh flex flex-col bg-[#000000] text-[#FFFFFF]">
       <FluidIslandNav />
 
       <main id="main-content" className="flex-1">
-        {/* 1. HERO: Black ground, single email + Join CTA, dot-matrix Africa richness */}
+        {/* 1. HERO: Black ground, Register CTA, dot-matrix Africa richness */}
         <section
           id="join-flow"
           aria-labelledby="hero-heading"
@@ -91,21 +104,52 @@ export function LandingShell() {
                 lasting companies.
               </p>
 
-              <div className="mt-6 w-full">
-                <JoinForm
-                  inputId="hero-email"
-                  variant="dark"
-                  onJoinSuccess={() => setPulseKey((k) => k + 1)}
-                />
+              <div className="mt-7 flex w-full flex-col sm:flex-row sm:items-center gap-3">
+                <Link
+                  href={isSignedIn ? "/dashboard" : "/register"}
+                  className="inline-flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-[#FFFFFF] px-6 py-3 text-base font-semibold text-[#000000] transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#E5E5E5] active:scale-[0.98]"
+                >
+                  <span>
+                    {isSignedIn ? "Go to member dashboard" : "Register in the community"}
+                  </span>
+                  <ArrowRightIcon className="h-4 w-4" />
+                </Link>
+                <a
+                  href="#plans"
+                  data-hc-border
+                  className="inline-flex min-h-12 items-center justify-center rounded-xl border border-[#313131] bg-[#181818] px-5 py-3 text-base font-semibold text-[#FFFFFF] transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover-surface-dark active:scale-[0.98]"
+                >
+                  View membership plans
+                </a>
               </div>
 
-              <p className="mt-4 max-w-[540px] text-base leading-6 text-[#C7C7C7]">
-                We value what you build, not what you say you want to build.
-              </p>
+              <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#C7C7C7]">
+                {isSignedIn ? (
+                  <>
+                    <span>Signed in as {signedInEmail}</span>
+                    <Link
+                      href="/dashboard"
+                      className="font-semibold text-[#FFFFFF] underline underline-offset-4 hover:text-[#C7C7C7]"
+                    >
+                      Open dashboard
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <span>Already registered?</span>
+                    <Link
+                      href="/login"
+                      className="font-semibold text-[#FFFFFF] underline underline-offset-4 hover:text-[#C7C7C7]"
+                    >
+                      Sign in to dashboard
+                    </Link>
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="lg:col-span-5">
-              <AfricaFlowCanvas pulseKey={pulseKey} />
+              <AfricaFlowCanvas pulseKey={0} />
             </div>
           </div>
         </section>
@@ -229,8 +273,8 @@ export function LandingShell() {
                 How Flow works from day one.
               </h2>
               <p className="mt-4 text-base sm:text-lg leading-6 sm:leading-7 text-[#C7C7C7] text-pretty-measure">
-                Three clear stages take you from first email to building with a
-                high standard cohort.
+                Three clear stages take you from registration to building with a
+                focused peer cohort.
               </p>
             </div>
 
@@ -308,22 +352,102 @@ export function LandingShell() {
           </div>
         </section>
 
-        {/* 6. FAQ OBJECTION HANDLING: Crisp white surface */}
+        {/* 6. MEMBERSHIP PLANS: Crisp white surface */}
+        <section
+          id="plans"
+          aria-labelledby="plans-heading"
+          className="surface-light bg-[#FFFFFF] py-16 sm:py-24 px-4 sm:px-6 text-[#000000]"
+        >
+          <div className="mx-auto max-w-6xl">
+            <div className="max-w-[680px]">
+              <p className="text-sm font-semibold uppercase tracking-[0.06em] text-[#4A4A4A]">
+                Membership plans
+              </p>
+              <h2
+                id="plans-heading"
+                className="font-display mt-2 text-3xl sm:text-5xl font-bold leading-[1.08] text-[#000000]"
+              >
+                Choose the plan that matches your pace.
+              </h2>
+              <p className="mt-4 text-base sm:text-lg leading-6 sm:leading-7 text-[#4A4A4A] text-pretty-measure">
+                Membership is paid. Choose the plan that best suits your
+                commitment and budget.
+              </p>
+            </div>
+
+            <div className="mt-10 sm:mt-12 grid gap-4 sm:gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              {DEFAULT_PLANS.map((plan) => (
+                <article
+                  key={plan.slug}
+                  data-hc-border
+                  className="flex flex-col justify-between rounded-2xl border border-[#D4D4D4] bg-[#F5F5F5] p-6"
+                >
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.08em] text-[#4A4A4A]">
+                      {plan.name.toUpperCase()}
+                    </p>
+                    <p className="font-display mt-3 text-3xl sm:text-4xl font-bold tabular-nums text-[#000000]">
+                      {formatNaira(plan.price_ngn)}
+                    </p>
+                    <p className="mt-1 text-base font-medium text-[#4A4A4A]">
+                      {plan.duration_label}
+                    </p>
+                  </div>
+
+                  <div className="mt-8">
+                    <Link
+                      href={isSignedIn ? `/dashboard?plan=${plan.slug}` : `/register?plan=${plan.slug}`}
+                      className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#000000] px-4 py-2.5 text-sm font-semibold text-[#FFFFFF] transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#1F1F1F] active:scale-[0.98]"
+                    >
+                      <span>{isSignedIn ? `Continue (${plan.name})` : `Select ${plan.name}`}</span>
+                      <ArrowRightIcon className="h-4 w-4" />
+                    </Link>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div
+              data-hc-border
+              className="mt-8 rounded-2xl border border-[#000000] bg-[#000000] p-6 sm:p-8 text-[#FFFFFF]"
+            >
+              <p className="text-xs font-bold uppercase tracking-[0.08em] text-[#C7C7C7]">
+                Payment, renewal &amp; access
+              </p>
+              <ul className="mt-4 grid gap-3 sm:grid-cols-2 text-base font-medium text-[#FFFFFF]">
+                <li className="flex items-start gap-3">
+                  <CheckIcon className="mt-1 h-4 w-4 shrink-0 text-[#FFFFFF]" />
+                  <span>Membership becomes active when payment is confirmed.</span>
+                </li>
+                <li className="flex items-start gap-3">
+                  <CheckIcon className="mt-1 h-4 w-4 shrink-0 text-[#FFFFFF]" />
+                  <span>
+                    After you confirm payment in your dashboard, our team reaches
+                    out via WhatsApp or email with onboarding access.
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* 7. FAQ OBJECTION HANDLING: Pure black surface */}
         <section
           id="faq"
           aria-labelledby="faq-heading"
-          className="surface-light bg-[#FFFFFF] py-16 sm:py-24 px-4 sm:px-6 text-[#000000]"
+          className="bg-[#000000] py-16 sm:py-24 px-4 sm:px-6 text-[#FFFFFF]"
         >
           <div className="mx-auto max-w-4xl">
             <div className="max-w-[680px]">
               <h2
                 id="faq-heading"
-                className="font-display text-3xl sm:text-5xl font-bold leading-[1.08] text-[#000000]"
+                className="font-display text-3xl sm:text-5xl font-bold leading-[1.08] text-[#FFFFFF]"
               >
                 Questions before you join.
               </h2>
-              <p className="mt-3 text-base sm:text-lg leading-6 sm:leading-7 text-[#4A4A4A] text-pretty-measure">
-                Clear answers about Flow membership and onboarding.
+              <p className="mt-3 text-base sm:text-lg leading-6 sm:leading-7 text-[#C7C7C7] text-pretty-measure">
+                Clear answers about Flow membership plans, payment, and
+                onboarding.
               </p>
             </div>
 
@@ -333,31 +457,38 @@ export function LandingShell() {
           </div>
         </section>
 
-        {/* 7. CLOSING STATEMENT: Pure black surface, links back to the single Hero Join form */}
+        {/* 8. CLOSING STATEMENT: Crisp white surface */}
         <section
           aria-labelledby="closing-heading"
-          className="bg-[#000000] py-16 sm:py-20 px-4 sm:px-6 text-[#FFFFFF]"
+          className="surface-light bg-[#FFFFFF] py-16 sm:py-20 px-4 sm:px-6 text-[#000000]"
         >
           <div className="mx-auto max-w-4xl">
             <h2
               id="closing-heading"
-              className="font-display max-w-[680px] text-3xl sm:text-5xl font-bold leading-[1.08] text-[#FFFFFF]"
+              className="font-display max-w-[680px] text-3xl sm:text-5xl font-bold leading-[1.08] text-[#000000]"
             >
               Built for people ready to shape what comes next.
             </h2>
-            <p className="mt-4 max-w-[600px] text-base sm:text-lg leading-6 sm:leading-7 text-[#C7C7C7] text-pretty-measure">
-              One action gets you in queue. Submit your email at the top of the
-              page when you are ready to start.
+            <p className="mt-4 max-w-[600px] text-base sm:text-lg leading-6 sm:leading-7 text-[#4A4A4A] text-pretty-measure">
+              Choose your plan, register your profile, and confirm your payment
+              inside your member dashboard.
             </p>
-            <div className="mt-6">
-              <a
-                href="#join-flow"
-                onClick={handleBackToSignup}
-                className="inline-flex min-h-11 items-center gap-2 text-base font-semibold text-[#FFFFFF] underline underline-offset-4 hover:text-[#C7C7C7]"
+            <div className="mt-6 flex flex-wrap items-center gap-4">
+              <Link
+                href={isSignedIn ? "/dashboard" : "/register"}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#000000] px-6 py-3 text-base font-semibold text-[#FFFFFF] transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-[#1F1F1F] active:scale-[0.98]"
               >
-                <span>Go to email sign up</span>
+                <span>{isSignedIn ? "Open member dashboard" : "Register in the community"}</span>
                 <ArrowRightIcon className="h-4 w-4" />
-              </a>
+              </Link>
+              {isSignedIn ? null : (
+                <Link
+                  href="/login"
+                  className="inline-flex min-h-11 items-center text-base font-semibold text-[#000000] underline underline-offset-4 hover:text-[#4A4A4A]"
+                >
+                  Sign in
+                </Link>
+              )}
             </div>
           </div>
         </section>
@@ -391,6 +522,32 @@ export function LandingShell() {
                   Capabilities
                 </a>
               </li>
+              <li>
+                <a
+                  href="#plans"
+                  className="inline-flex min-h-10 items-center hover:text-[#FFFFFF]"
+                >
+                  Plans
+                </a>
+              </li>
+              <li>
+                <Link
+                  href={isSignedIn ? "/dashboard" : "/register"}
+                  className="inline-flex min-h-10 items-center hover:text-[#FFFFFF]"
+                >
+                  {isSignedIn ? "Dashboard" : "Register"}
+                </Link>
+              </li>
+              {isSignedIn ? null : (
+                <li>
+                  <Link
+                    href="/login"
+                    className="inline-flex min-h-10 items-center hover:text-[#FFFFFF]"
+                  >
+                    Sign in
+                  </Link>
+                </li>
+              )}
               <li>
                 <Link
                   href="/privacy"

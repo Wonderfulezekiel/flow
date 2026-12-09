@@ -3,47 +3,59 @@ import { cookies } from "next/headers";
 
 export const ADMIN_COOKIE_NAME = "flow_admin_session";
 
-function signToken(secret: string): string {
-  return crypto
-    .createHmac("sha256", secret)
-    .update("flow-admin-authenticated")
-    .digest("hex");
-}
-
-export function isPasswordConfigured(): boolean {
-  return Boolean(process.env.ADMIN_PASSWORD?.trim());
-}
-
-export function verifyPassword(candidate: string): boolean {
-  const configured = process.env.ADMIN_PASSWORD?.trim();
-  if (!configured) return true;
+function safeCompare(candidate: string, expected: string): boolean {
   const a = Buffer.from(candidate);
-  const b = Buffer.from(configured);
+  const b = Buffer.from(expected);
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
 
+function signToken(email: string, password: string): string {
+  return crypto
+    .createHmac("sha256", `${email}:${password}`)
+    .update("flow-admin-authenticated")
+    .digest("hex");
+}
+
+function getConfiguredCredentials(): { email: string; password: string } {
+  return {
+    email: (process.env.ADMIN_EMAIL?.trim() || "workflowafrica100@gmail.com").toLowerCase(),
+    password: process.env.ADMIN_PASSWORD?.trim() || "",
+  };
+}
+
+export function isPasswordConfigured(): boolean {
+  return Boolean(getConfiguredCredentials().password);
+}
+
+export function verifyAdminCredentials(candidateEmail: string, candidatePassword: string): boolean {
+  const { email, password } = getConfiguredCredentials();
+  if (!password) return false;
+
+  const normalizedEmail = candidateEmail.trim().toLowerCase();
+  return safeCompare(normalizedEmail, email) && safeCompare(candidatePassword, password);
+}
+
 export function createSessionValue(): string {
-  const secret = process.env.ADMIN_PASSWORD?.trim() || "open";
-  return signToken(secret);
+  const { email, password } = getConfiguredCredentials();
+  return signToken(email, password || "unconfigured");
 }
 
 export async function isAdminAuthorized(): Promise<{
   passwordRequired: boolean;
   authorized: boolean;
 }> {
-  const configured = process.env.ADMIN_PASSWORD?.trim();
-  if (!configured) {
-    return { passwordRequired: false, authorized: true };
+  const { email, password } = getConfiguredCredentials();
+  if (!password) {
+    return { passwordRequired: true, authorized: false };
   }
 
   const cookieStore = await cookies();
   const cookieVal = cookieStore.get(ADMIN_COOKIE_NAME)?.value || "";
-  const expected = signToken(configured);
+  const expected = signToken(email, password);
 
-  const a = Buffer.from(cookieVal);
-  const b = Buffer.from(expected);
-  const valid = a.length === b.length && crypto.timingSafeEqual(a, b);
-
-  return { passwordRequired: true, authorized: valid };
+  return {
+    passwordRequired: true,
+    authorized: safeCompare(cookieVal, expected),
+  };
 }
