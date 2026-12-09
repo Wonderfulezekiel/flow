@@ -98,6 +98,17 @@ async def issue_invite_for_member(
     if not target_chat_id or not settings.telegram_bot_token.strip():
         return None
 
+    # A previous expiry may have removed the user but failed to unban them.
+    # Repair that state before minting an invitation; otherwise renewal would
+    # advertise an unusable link and leave the member locked out.
+    unban_result = await telegram.call(
+        "unbanChatMember",
+        {"chat_id": target_chat_id, "user_id": tg_user_id, "only_if_banned": True},
+        raise_on_error=False,
+    )
+    if not isinstance(unban_result, dict) or unban_result.get("ok") is not True:
+        raise RuntimeError("Telegram could not clear the membership ban before issuing an invite.")
+
     expire_ts = int(time.time()) + 86400
     expire_iso = datetime.fromtimestamp(expire_ts, tz=timezone.utc).isoformat()
     invite_link = await telegram.create_chat_invite_link(
@@ -553,105 +564,176 @@ async def _handle_join_request(
             )
 
 
+async def _send_expiry_notifications(
+    item: dict[str, Any],
+    *,
+    expired: bool,
+    telegram: TelegramClient,
+    settings: Settings,
+) -> bool:
+    """Try each delivery channel independently; only actual delivery counts."""
+    dashboard_url = f"{settings.frontend_base_url.rstrip('/')}/dashboard"
+    plan_name = str(item.get("plan_name") or item.get("plan_slug") or "Membership")
+    exp_text = _format_expiry(item.get("expires_at"))
+    if expired:
+        text = (
+            "<b>Membership Expired</b>\n\n"
+            f"Your Flow Community <b>{escape(plan_name)}</b> plan has expired and your private group access has been paused.\n"
+            "Tap below to renew anytime and unlock a fresh invitation."
+        )
+        subject = f"[Flow Community] Your {plan_name} membership has expired"
+        body = (
+            f"Hi {item.get('full_name', '')},\n\n"
+            f"Your Flow Community {plan_name} subscription has expired and your Telegram access was paused.\n"
+            f"You can renew anytime from your dashboard to regain access:\n{dashboard_url}\n"
+        )
+    else:
+        text = (
+            "<b>Renewal Reminder</b>\n\n"
+            f"Your Flow Community <b>{escape(plan_name)}</b> membership expires on <b>{escape(exp_text)}</b>.\n"
+            "Renew before expiry to avoid automatic removal from the private community."
+        )
+        subject = f"[Flow Community] Your {plan_name} membership expires on {exp_text}"
+        body = (
+            f"Hi {item.get('full_name', '')},\n\n"
+            f"Your Flow Community {plan_name} subscription expires on {exp_text}.\n"
+            f"Renew via Flutterwave on your dashboard to keep uninterrupted access:\n{dashboard_url}\n"
+        )
+
+    delivered = False
+    if item.get("telegram_user_id") and settings.telegram_bot_token.strip():
+        try:
+            result = await telegram.send_message(
+                int(item["telegram_user_id"]),
+                text,
+                reply_markup={"inline_keyboard": [[{
+                    "text": "Renew & Rejoin" if expired else "Renew Subscription", "url": dashboard_url,
+                }]]},
+            )
+            delivered = isinstance(result, dict) and result.get("ok") is True
+        except Exception as exc:
+            logger.warning("Expiry Telegram notification failed for %s: %s", item.get("membership_id"), exc)
+    if item.get("email"):
+        try:
+            email_sent = await asyncio.to_thread(
+                send_gmail_notification, settings,
+                to_email=str(item["email"]), subject=subject, body=body,
+            )
+            delivered = email_sent is True or delivered
+        except Exception as exc:
+            logger.warning("Expiry email notification failed for %s: %s", item.get("membership_id"), exc)
+    return delivered
+
+
+async def _restore_renewed_invite(
+    item: dict[str, Any], *, supabase: SupabaseClient, telegram: TelegramClient, settings: Settings,
+) -> None:
+    """A renewal racing a completed kick needs a fresh invite, not an expiry mark."""
+    if not item.get("user_id"):
+        return
+    try:
+        await get_activation_payload_for_user(
+            str(item["user_id"]), supabase=supabase, telegram=telegram, settings=settings,
+        )
+    except Exception as exc:
+        logger.warning("Renewed Telegram invite recovery failed for %s: %s", item.get("membership_id"), exc)
+
+
 async def run_expiry_sweep(
     *,
     supabase: SupabaseClient,
     telegram: TelegramClient,
     settings: Settings,
 ) -> dict[str, int]:
-    """Send 48h expiry warnings and kick expired members from Telegram cleanly."""
+    """Warn expiring members and retry outstanding removals without blocking others."""
+    counts = {"warnings_sent": 0, "expired_removed": 0}
     if not settings.flow_db_rpc_secret:
-        return {"warnings_sent": 0, "expired_removed": 0}
+        return counts
 
-    data = await supabase.rpc(
-        "server_collect_expiry_actions",
-        {
-            "p_secret": settings.flow_db_rpc_secret,
-            "p_warning_hours": settings.telegram_expiry_warning_hours,
-        },
-    )
+    try:
+        data = await supabase.rpc(
+            "server_collect_expiry_actions",
+            {"p_secret": settings.flow_db_rpc_secret,
+             "p_warning_hours": settings.telegram_expiry_warning_hours},
+        )
+    except Exception as exc:
+        logger.warning("Expiry action collection failed: %s", exc)
+        return counts
     if not isinstance(data, dict):
-        return {"warnings_sent": 0, "expired_removed": 0}
-
-    dashboard_url = f"{settings.frontend_base_url.rstrip('/')}/dashboard"
+        return counts
     target_chat_id, _ = await get_effective_target_chat_id(supabase, settings)
 
-    warnings_sent = 0
     for item in data.get("warnings") or []:
-        m_id = int(item["membership_id"])
-        tg_id = item.get("telegram_user_id")
-        exp_text = _format_expiry(item.get("expires_at"))
-        plan_name = str(item.get("plan_name") or item.get("plan_slug") or "Membership")
-
-        if tg_id:
-            await telegram.send_message(
-                int(tg_id),
-                f"<b>Renewal Reminder</b>\n\n"
-                f"Your Flow Community <b>{escape(plan_name)}</b> membership expires on <b>{escape(exp_text)}</b>.\n"
-                "Renew before expiry to avoid automatic removal from the private community.",
-                reply_markup={"inline_keyboard": [[{"text": "Renew Subscription", "url": dashboard_url}]]},
+        try:
+            if not item.get("expires_at"):
+                continue
+            if not await _send_expiry_notifications(item, expired=False, telegram=telegram, settings=settings):
+                continue
+            marked = await supabase.rpc(
+                "server_mark_expiry_result",
+                {"p_secret": settings.flow_db_rpc_secret,
+                 "p_membership_id": int(item["membership_id"]), "p_action": "warned",
+                 "p_expected_expires_at": item["expires_at"]},
             )
+            if marked is True:
+                counts["warnings_sent"] += 1
+        except Exception as exc:
+            logger.warning("Expiry warning failed for %s: %s", item.get("membership_id"), exc)
 
-        if item.get("email"):
-            await asyncio.to_thread(
-                send_gmail_notification,
-                settings,
-                to_email=str(item["email"]),
-                subject=f"[Flow Community] Your {plan_name} membership expires on {exp_text}",
-                body=(
-                    f"Hi {item.get('full_name', '')},\n\n"
-                    f"Your Flow Community {plan_name} subscription expires on {exp_text}.\n"
-                    f"Renew via Flutterwave on your dashboard to keep uninterrupted access to the Telegram community:\n"
-                    f"{dashboard_url}\n"
-                ),
-            )
-
-        await supabase.rpc(
-            "server_mark_expiry_result",
-            {"p_secret": settings.flow_db_rpc_secret, "p_membership_id": m_id, "p_action": "warned"},
-        )
-        warnings_sent += 1
-
-    expired_removed = 0
     for item in data.get("expired") or []:
-        m_id = int(item["membership_id"])
-        tg_id = item.get("telegram_user_id")
-        plan_name = str(item.get("plan_name") or item.get("plan_slug") or "Membership")
-
-        if tg_id and target_chat_id and settings.telegram_bot_token:
-            await telegram.kick_chat_member(target_chat_id, int(tg_id))
-
-        if tg_id and settings.telegram_bot_token:
-            await telegram.send_message(
-                int(tg_id),
-                f"<b>Membership Expired</b>\n\n"
-                f"Your Flow Community <b>{escape(plan_name)}</b> plan has expired and your private group access has been paused.\n"
-                "Tap below to renew anytime and unlock a fresh invitation.",
-                reply_markup={"inline_keyboard": [[{"text": "Renew & Rejoin", "url": dashboard_url}]]},
+        try:
+            if not item.get("expires_at"):
+                continue
+            guard = {"p_secret": settings.flow_db_rpc_secret,
+                     "p_membership_id": int(item["membership_id"]),
+                     "p_expected_expires_at": item["expires_at"]}
+            tg_id = item.get("telegram_user_id")
+            if tg_id and (not target_chat_id or not settings.telegram_bot_token.strip()):
+                # Configuration failures must remain outstanding for later retries.
+                continue
+            # Re-fetch immediately before any destructive API action: a collected
+            # row may already have been renewed by the time this member is reached.
+            if await supabase.rpc("server_expiry_action_current", guard) is not True:
+                continue
+            if tg_id:
+                result = await telegram.kick_chat_member(target_chat_id, int(tg_id))
+                if await supabase.rpc(
+                    "server_expiry_action_current", {**guard, "p_recover_removed": True},
+                ) is not True:
+                    # A renewal racing the kick needs fresh activation. The mint
+                    # RPC checks eligibility, so duplicate sweeps cannot invite
+                    # a still-expired member back into the community.
+                    if not isinstance(result, dict) or result.get("ok") is not True:
+                        await telegram.call(
+                            "unbanChatMember",
+                            {"chat_id": target_chat_id, "user_id": int(tg_id), "only_if_banned": True},
+                            raise_on_error=False,
+                        )
+                    await _restore_renewed_invite(item, supabase=supabase, telegram=telegram, settings=settings)
+                    continue
+                if not isinstance(result, dict) or result.get("ok") is not True:
+                    continue
+            marked = await supabase.rpc(
+                "server_mark_expiry_result", {**guard, "p_action": "expired"},
             )
+            if marked is not True:
+                if tg_id:
+                    await supabase.rpc(
+                        "server_expiry_action_current", {**guard, "p_recover_removed": True},
+                    )
+                    await _restore_renewed_invite(item, supabase=supabase, telegram=telegram, settings=settings)
+                continue
+            counts["expired_removed"] += 1
+            # Failed DM/email must never undo removal or stop another member.
+            await _send_expiry_notifications(item, expired=True, telegram=telegram, settings=settings)
+        except Exception as exc:
+            logger.warning("Expiry removal failed for %s: %s", item.get("membership_id"), exc)
 
-        if item.get("email"):
-            await asyncio.to_thread(
-                send_gmail_notification,
-                settings,
-                to_email=str(item["email"]),
-                subject=f"[Flow Community] Your {plan_name} membership has expired",
-                body=(
-                    f"Hi {item.get('full_name', '')},\n\n"
-                    f"Your Flow Community {plan_name} subscription has expired and your Telegram access was paused.\n"
-                    f"You can renew anytime from your dashboard to regain instant access:\n"
-                    f"{dashboard_url}\n"
-                ),
-            )
-
+    try:
         await supabase.rpc(
-            "server_mark_expiry_result",
-            {"p_secret": settings.flow_db_rpc_secret, "p_membership_id": m_id, "p_action": "expired"},
+            "server_telegram_bot_state",
+            {"p_secret": settings.flow_db_rpc_secret, "p_mark_sweep": True},
         )
-        expired_removed += 1
-
-    await supabase.rpc(
-        "server_telegram_bot_state",
-        {"p_secret": settings.flow_db_rpc_secret, "p_mark_sweep": True},
-    )
-    return {"warnings_sent": warnings_sent, "expired_removed": expired_removed}
+    except Exception as exc:
+        logger.warning("Expiry sweep heartbeat failed: %s", exc)
+    return counts

@@ -65,16 +65,30 @@ async def initialize_flutterwave_payment(
             detail="Please complete your member profile before starting payment.",
         )
 
-    current = memberships[0] if isinstance(memberships, list) and memberships else None
-    if current and current.get("status") == "active":
+    if not settings.flow_db_rpc_secret:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Your membership is already active.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="FLOW_DB_RPC_SECRET is not configured in backend/.env.",
         )
+
+    current = memberships[0] if isinstance(memberships, list) and memberships else None
 
     target_slug = payload.plan_slug or (current.get("plan_slug") if current else "monthly")
     selected_plan = _find_plan(plans, target_slug)
     tx_ref = f"flow-{selected_plan['slug']}-{user.user_id[:8]}-{uuid4().hex[:10]}"
+
+    # Record the trusted payment attempt before exposing checkout. The RPC leaves
+    # active membership access unchanged until a verified payment is confirmed.
+    await supabase.rpc(
+        "server_prepare_flutterwave_payment",
+        {
+            "p_secret": settings.flow_db_rpc_secret,
+            "p_tx_ref": tx_ref,
+            "p_user_id": user.user_id,
+            "p_plan_slug": selected_plan["slug"],
+            "p_amount_ngn": int(selected_plan["price_ngn"]),
+        },
+    )
 
     redirect_url = _resolve_redirect_url(request, settings.frontend_base_url, settings.cors_origins)
     checkout_url = await flutterwave.create_standard_payment(
@@ -88,35 +102,8 @@ async def initialize_flutterwave_payment(
         plan_name=selected_plan["name"],
         duration_label=selected_plan["duration_label"],
         user_id=user.user_id,
+        payment_method=payload.payment_method,
     )
-
-    if current and current.get("status") in {"pending_payment", "payment_submitted"}:
-        await supabase.request(
-            "PATCH",
-            "/memberships",
-            token=user.access_token,
-            params={"id": f"eq.{current['id']}"},
-            json_body={
-                "plan_slug": selected_plan["slug"],
-                "amount_ngn": selected_plan["price_ngn"],
-                "payment_provider": "flutterwave",
-                "payment_reference": tx_ref,
-            },
-        )
-    else:
-        await supabase.request(
-            "POST",
-            "/memberships",
-            token=user.access_token,
-            json_body={
-                "user_id": user.user_id,
-                "plan_slug": selected_plan["slug"],
-                "status": "pending_payment",
-                "amount_ngn": selected_plan["price_ngn"],
-                "payment_provider": "flutterwave",
-                "payment_reference": tx_ref,
-            },
-        )
 
     return {
         "checkout_url": checkout_url,
@@ -206,8 +193,12 @@ async def _activate_verified_transaction(
             detail="FLOW_DB_RPC_SECRET is not configured in backend/.env.",
         )
 
-    was_already_active = bool(existing_membership and existing_membership.get("status") == "active")
+    was_already_confirmed = bool(
+        existing_membership and existing_membership.get("payment_reference") == flw_ref
+    )
 
+    # Always confirm through the transaction ledger, including active renewals
+    # and callback/webhook retries. Membership status is not proof of payment.
     rpc_rows = await supabase.rpc(
         "server_confirm_flutterwave_payment",
         {
@@ -220,7 +211,7 @@ async def _activate_verified_transaction(
             "p_months": int(selected_plan.get("duration_months") or 1),
         },
     )
-    updated_membership = rpc_rows[0] if isinstance(rpc_rows, list) and rpc_rows else existing_membership
+    updated_membership = rpc_rows[0] if isinstance(rpc_rows, list) and rpc_rows else None
 
     if not updated_membership:
         raise HTTPException(
@@ -228,7 +219,7 @@ async def _activate_verified_transaction(
             detail="Matching membership record could not be located for this transaction.",
         )
 
-    if not was_already_active:
+    if not was_already_confirmed:
         customer = tx.get("customer") if isinstance(tx.get("customer"), dict) else {}
         customer_name = str(customer.get("name") or meta.get("full_name") or "Flow Member")
         customer_email = str(customer.get("email") or "")

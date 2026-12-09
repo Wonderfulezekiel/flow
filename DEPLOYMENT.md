@@ -52,6 +52,16 @@ Setting `TELEGRAM_WEBHOOK_URL` alone does not register the webhook: the admin ac
 
 ## 4. Flutterwave: test first, then switch live
 
+### Bank transfer and manual renewal
+
+Flow checkouts request the selected method only: bank transfer by default, with card as a separate choice. They do **not** attach a recurring `payment_plan`, even when legacy plan-ID variables are populated. These are one-time fixed-duration membership purchases, not automatic card subscriptions.
+
+Confirm NGN bank transfer is enabled in the Flutterwave **live** merchant dashboard and dashboard-managed options do not override request options. Availability depends on the provider/account; requesting transfer cannot enable an unsupported channel. Use a fresh checkout after configuration changes. Backend environment changes require a restart/redeploy; frontend mode labels do not control charges.
+
+Before deploying the renewal-aware backend, review and apply `supabase/migrations/202612100001_membership_renewal.sql` using your normal migration process. It adds a server-only payment-attempt ledger and replaces payment/expiry RPCs without changing RPC secrets. **Do not deploy this backend against the old RPCs.** Existing successful payments remain intact; older unconfirmed checkout links must be freshly initialized after migration. Verified renewals extend once from the later of current expiry and payment time, retaining the existing 30-days-per-month policy.
+
+Creating the local migration does not update Supabase. Applying it requires separate approval. Validate in an isolated database before production, including duplicate callbacks, concurrent and expired renewals, and owner/reference mismatches.
+
 ### Online test setup
 
 In Flutterwave **test-mode** webhook settings, register:

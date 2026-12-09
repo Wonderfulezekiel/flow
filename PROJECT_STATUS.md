@@ -1,6 +1,23 @@
-# Flow Community — Architecture, Setup & Handoff Guide
+# Flow Community — Project Status & Technical Reference
 
-> **Purpose of this document:** Complete technical reference for engineers or AI agents continuing work on Flow Community. Keep this document updated whenever endpoints, database tables, environment variables, or deployment configuration change. **Never write raw API keys, tokens, or passwords into this file.**
+> **Purpose of this document:** Track the latest completed work, pending work, validation results, and deployment requirements, alongside the project's technical reference. This document is context, not a standalone task request; explicit user instructions authorize work on the requested task and take precedence over this document. Keep it updated as work progresses. **Never write raw API keys, tokens, or passwords into this file.**
+
+## Current user-requested task
+
+- Make bank transfer—not card—the default Flutterwave checkout method in live production. The user confirms bank transfer is enabled in their Flutterwave account.
+- Primary dashboard payment and renewal actions explicitly request `banktransfer`; card remains a separately selected alternative. The backend defaults to `banktransfer` in both test and live mode and omits recurring `payment_plan`.
+- Added a mocked regression test for the default live-production payload and live-key selection. All 12 payment tests, TypeScript checks, and dashboard lint passed for this task. The first test invocation failed because the backend import path was missing; rerunning with `PYTHONPATH=backend` passed. Hosted checkout behavior remains unverified; deployment and a fresh checkout are required to confirm the production result.
+
+## Latest work — local implementation, not deployed
+
+- **Responsive registration:** Plan price and duration stack vertically on small screens; the horizontal arrangement remains at `sm` and wider. Browser inspection at 320px confirmed no page overflow and column layout for every plan's price/duration.
+- **Default bank transfer:** Backend checkout requests `banktransfer` by default. The dashboard exposes bank transfer as the primary action and card as a separate option. Recurring `payment_plan` is deliberately omitted. Actual channel availability still depends on Flutterwave merchant settings; live checkout has not been verified.
+- **Renewal dashboard:** Added near-expiry messaging, renewal actions, effective-expiry gating, and background membership refresh that preserves unsaved profile inputs.
+- **Payment safety:** Checkout attempts are recorded separately; the proposed database migration grants verified renewal time once, preserving remaining time and rejecting mismatched callbacks.
+- **Expiry reliability:** Independent delivery channels, actual delivery-result checks, retry-safe removal, and guards/recovery for renewal racing Telegram removal.
+- **Validation:** Frontend lint, TypeScript, and production build passed. All 43 mocked backend tests and all 73 isolated SQL regression assertions passed. Concurrent database sessions and real provider behavior have not been tested.
+- **Deployment gate:** Review/apply `supabase/migrations/202612100001_membership_renewal.sql` before deploying the updated backend. It remains a local file; Supabase has not been migrated. Existing unconfirmed checkout links need fresh initialization after migration. See `DEPLOYMENT.md` for details.
+
 
 ---
 

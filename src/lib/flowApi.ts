@@ -53,6 +53,16 @@ export interface TelegramActivationInfo {
   invite_link?: string | null;
 }
 
+export interface MembershipRenewalInfo {
+  warning_hours: number;
+  expires_soon: boolean;
+  is_expired: boolean;
+  expires_at: string | null;
+  server_now: string;
+}
+
+export type PaymentMethod = "banktransfer" | "card";
+
 export interface MemberMeResponse {
   user: { id: string; email: string };
   profile: MemberProfile | null;
@@ -60,6 +70,7 @@ export interface MemberMeResponse {
   plan: MembershipPlan | null;
   plans: MembershipPlan[];
   telegram_activation?: TelegramActivationInfo | null;
+  renewal?: MembershipRenewalInfo | null;
 }
 
 export interface AdminMemberRecord {
@@ -159,6 +170,7 @@ async function apiRequest<T>(
     accessToken?: string;
     body?: unknown;
     sameOrigin?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -177,6 +189,7 @@ async function apiRequest<T>(
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       cache: "no-store",
+      signal: options.signal,
     });
   } catch {
     throw new Error("Could not reach the Flow backend server. Make sure the FastAPI server is running.");
@@ -205,8 +218,8 @@ export function fetchActivePlans(): Promise<{ plans: MembershipPlan[] }> {
   return apiRequest<{ plans: MembershipPlan[] }>("/api/v1/plans");
 }
 
-export function fetchMemberMe(accessToken: string): Promise<MemberMeResponse> {
-  return apiRequest<MemberMeResponse>("/api/v1/members/me", { accessToken });
+export function fetchMemberMe(accessToken: string, signal?: AbortSignal): Promise<MemberMeResponse> {
+  return apiRequest<MemberMeResponse>("/api/v1/members/me", { accessToken, signal });
 }
 
 export function fetchTelegramActivation(accessToken: string): Promise<TelegramActivationInfo> {
@@ -260,11 +273,12 @@ export function submitPaymentNotice(
 export function initializeFlutterwavePayment(
   accessToken: string,
   plan_slug?: PlanSlug,
+  payment_method: PaymentMethod = "banktransfer",
 ): Promise<FlutterwaveInitResponse> {
   return apiRequest("/api/v1/payments/flutterwave/initialize", {
     method: "POST",
     accessToken,
-    body: { plan_slug },
+    body: { plan_slug, payment_method },
   });
 }
 
