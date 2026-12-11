@@ -75,17 +75,42 @@ class FlutterwaveClient:
         # Memberships are fixed-duration and manually renewed. A payment_plan
         # would enable recurring billing and can override the selected method.
 
-        response = await self.http.post("/payments", headers=self._auth_headers(), json=payload)
+        try:
+            response = await self.http.post("/payments", headers=self._auth_headers(), json=payload)
+        except httpx.TimeoutException as exc:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Flutterwave timed out while initializing checkout. Please try again.",
+            ) from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not connect to Flutterwave. Please try again shortly.",
+            ) from exc
         try:
             body = response.json()
-        except Exception:
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
             body = {}
 
         if response.status_code >= 400 or body.get("status") != "success":
-            detail = body.get("message") or "Unable to initialize Flutterwave checkout."
+            if response.status_code in (401, 403):
+                detail = (
+                    f"Flutterwave rejected the {self.settings.flw_active_mode} API credentials. "
+                    "Please contact Flow support to check the payment configuration."
+                )
+            else:
+                message = body.get("message")
+                detail = message if isinstance(message, str) and message else (
+                    f"Flutterwave could not initialize checkout (HTTP {response.status_code}). "
+                    "Please try again or contact Flow support."
+                )
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
 
-        link = ((body.get("data") or {}).get("link") or "").strip()
+        data = body.get("data")
+        link = data.get("link") if isinstance(data, dict) else None
+        link = link.strip() if isinstance(link, str) else ""
         if not link:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,

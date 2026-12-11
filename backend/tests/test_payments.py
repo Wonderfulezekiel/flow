@@ -5,6 +5,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import ValidationError
 from starlette.requests import Request
@@ -73,6 +74,45 @@ class PaymentSchemaTests(unittest.TestCase):
 
 
 class FlutterwaveCheckoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_checkout_failures_are_actionable(self):
+        cases = [
+            (401, {"message": "secret must not be exposed"}, "rejected the live API credentials"),
+            (502, ValueError("not JSON"), "HTTP 502"),
+            (200, [], "HTTP 200"),
+            (400, {"message": "Bank transfer unavailable"}, "Bank transfer unavailable"),
+            (200, {"status": "success", "data": []}, "did not return a checkout link"),
+        ]
+        for code, body, expected in cases:
+            with self.subTest(code=code, expected=expected):
+                client = FlutterwaveClient.__new__(FlutterwaveClient)
+                client.settings = settings()
+                client.settings.flw_mode = "live"
+                client.settings.flw_live_secret_key = "live-key"
+                response = Mock(status_code=code)
+                response.json = Mock(side_effect=body) if isinstance(body, Exception) else Mock(return_value=body)
+                client.http = SimpleNamespace(post=AsyncMock(return_value=response))
+                with self.assertRaises(HTTPException) as raised:
+                    await self._checkout(client)
+                self.assertIn(expected, raised.exception.detail)
+                self.assertNotIn("secret must not be exposed", raised.exception.detail)
+
+    async def test_checkout_network_failures_are_handled(self):
+        for error, code in [(httpx.ReadTimeout("timeout"), 504), (httpx.ConnectError("connection"), 502)]:
+            client = FlutterwaveClient.__new__(FlutterwaveClient)
+            client.settings = settings()
+            client.http = SimpleNamespace(post=AsyncMock(side_effect=error))
+            with self.assertRaises(HTTPException) as raised:
+                await self._checkout(client)
+            self.assertEqual(raised.exception.status_code, code)
+
+    async def _checkout(self, client):
+        return await client.create_standard_payment(
+            tx_ref="test-ref", amount_ngn=2000, redirect_url="https://flow.test/dashboard",
+            customer_email="member@example.com", customer_name="Test Member",
+            customer_phone="08012345678", plan_slug="monthly", plan_name="Monthly",
+            duration_label="1 month", user_id=USER_ID,
+        )
+
     async def test_live_production_defaults_to_banktransfer(self):
         config = settings()
         config.environment = "production"
